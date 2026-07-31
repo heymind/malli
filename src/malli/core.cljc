@@ -169,7 +169,7 @@
 ;; with its own private fn, which breaks the bare -lookup calls emitted by record
 ;; machinery, and (b) a field named `values` (see Tags below) would collide with
 ;; dart:core Map.values. Hand-rolled minimal record behavior instead.
-#?(:cljd (deftype Tag [key value]
+#?(:cljd (deftype Tag [key value ^:mutable ^int _hash]
            cljd.core/ILookup
            (-lookup [_ k] (case k :key key :value value nil))
            (-lookup [_ k not-found] (case k :key key :value value not-found))
@@ -177,14 +177,15 @@
            (-equiv [_ other] (and (instance? Tag other) (= key (.-key ^Tag other)) (= value (.-value ^Tag other))))
            ;; value-based hash is required alongside IEquiv: without it Dart's
            ;; identity hashCode is used, so equal Tags hash differently and
-           ;; hash-map iteration order becomes non-deterministic across runs
+           ;; hash-map iteration order becomes non-deterministic across runs.
+           ;; cached: allocating+hashing a 3-element vector costs ~70ns per call
            cljd.core/IHash
-           (-hash [_] (hash [::tag key value])))
+           (-hash [_] (when (== _hash -1) (set! _hash (hash [::tag key value]))) _hash))
    :default (defrecord Tag [key value]))
 
 (defn tag
   "A tagged value, used eg. for results of `parse` for `:orn` schemas."
-  [key value] (->Tag key value))
+  [key value] #?(:cljd (Tag. key value -1) :default (->Tag key value)))
 
 (defn tag?
   "Is this a value constructed with `tag`?"
@@ -193,20 +194,20 @@
 ;; cljd: a record field named `values` collides with the dart:core Map.values
 ;; getter that cljd records implement via MapMixin, so hand-roll the tiny
 ;; bit of record behavior malli relies on: :values lookup, equality, type test.
-#?(:cljd (deftype Tags [values]
+#?(:cljd (deftype Tags [values ^:mutable ^int _hash]
            cljd.core/ILookup
            (-lookup [_ k] (when (= k :values) values))
            (-lookup [_ k not-found] (if (= k :values) values not-found))
            cljd.core/IEquiv
            (-equiv [_ other] (and (instance? Tags other) (= values (.-values ^Tags other))))
            cljd.core/IHash
-           (-hash [_] (hash [::tags values])))
+           (-hash [_] (when (== _hash -1) (set! _hash (hash [::tags values]))) _hash))
    :default (defrecord Tags [values]))
 
 (defn tags
   "A collection of tagged values. `values` should be a map from tag to value.
    Used eg. for results of `parse` for `:catn` schemas."
-  [values] (->Tags values))
+  [values] #?(:cljd (Tags. values -1) :default (->Tags values)))
 
 (defn tags?
   "Is this a value constructed with `tags`?"
@@ -1008,7 +1009,7 @@
                                      {} k+parsers)]
                   (if (miu/-invalid? values)
                     ::invalid
-                    (->Tags values))))))
+                    (tags values))))))
           (-unparser [this]
             ;; only the left-most child provided in tags is unparsed. the remaining values are ignored.
             ;; the unparsed value is checked against the remaining children.
