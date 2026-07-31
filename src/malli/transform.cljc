@@ -141,8 +141,11 @@
            x))
        x)))
 
+;; cljd: no ^DateTimeFormatter hint — cljd's host-eval resolves def metadata
+;; as Dart types (fails), cljs's reader rejects reader-conditionals in meta.
+;; The hint only guarded reflective access on cold date-parsing paths.
 #?(:clj
-   (def ^#?(:cljd Object :default DateTimeFormatter) +string->date-format+
+   (def +string->date-format+
      (-> (DateTimeFormatterBuilder.)
          (.appendPattern "yyyy-MM-dd['T'HH:mm:ss]")
          (.optionalStart)
@@ -189,7 +192,7 @@
 (defn -any->any [x] x)
 
 #?(:clj
-   (def ^#?(:cljd Object :default DateTimeFormatter) +date->string-format+
+   (def +date->string-format+
      (-> (DateTimeFormatter/ofPattern "yyyy-MM-dd'T'HH:mm:ss.SSSXXX")
          (.withZone (ZoneId/of "UTC")))))
 
