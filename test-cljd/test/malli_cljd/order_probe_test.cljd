@@ -1,0 +1,22 @@
+(ns malli-cljd.order-probe-test
+  "Probes for iteration-order-sensitive code paths in the cljd adaptation."
+  (:require [clojure.test :refer [deftest is]]
+            [malli.core :as m]))
+
+(def CatnSchema
+  [:catn
+   [:a :int]
+   [:b :string]
+   [:c :keyword]
+   [:d :boolean]
+   [:e [:= 5]]
+   [:f [:= :six]]
+   [:g [:= "seven"]]
+   [:h [:= 8]]
+   [:i [:= 9]]])
+
+(deftest catn-unparse-preserves-child-order
+  (let [value [1 "two" :three true 5 :six "seven" 8 9]
+        parsed (m/parse CatnSchema value)]
+    (is (not= ::m/invalid parsed))
+    (is (= value (m/unparse CatnSchema parsed)))))

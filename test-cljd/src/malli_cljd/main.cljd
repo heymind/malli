@@ -1,0 +1,6 @@
+(ns malli-cljd.main
+  (:require [malli.core :as m]))
+
+(defn main []
+  (assert (m/validate [:map [:a :int]] {:a 1}))
+  (println "malli on ClojureDart OK"))

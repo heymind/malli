@@ -1,0 +1,7 @@
+# ClojureDart
+.cpcache/
+.clojuredart/
+.dart_tool/
+lib/cljd-out/
+test/cljd-out/
+pubspec.lock

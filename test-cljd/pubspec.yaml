@@ -1,0 +1,8 @@
+name: malli_test_cljd
+description: ClojureDart tests for malli. Dart SDK only, no Flutter.
+publish_to: none
+version: 0.1.0
+environment:
+  sdk: ^3.6.0
+dev_dependencies:
+  test: ^1.24.0
