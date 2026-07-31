@@ -358,7 +358,8 @@
      (if-not (seq ks)
        schema
        (let [[k & ks] ks
-             sentinel #?(:clj (Object.), :cljs (js-obj))
+             ;; ^:unique defeats cljd's const-folding: a sentinel must be its own instance
+             sentinel #?(:cljd ^:unique (Object.), :clj (Object.), :cljs (js-obj))
              schema (get schema k sentinel)]
          (cond
            (identical? schema sentinel) default

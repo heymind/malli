@@ -47,7 +47,17 @@
              :any
              [:orn
               ;; Unfortunately, the output order is different between clj and cljs, and we use strict equality in the test
-              [:map #?(:clj
+              [:map #?(:cljd
+                       ;; cljd hash-map iteration order matches cljs here
+                       [:map
+                        [:b {:optional true} :any]
+                        ["c" {:optional true} :any]
+                        ['d {:optional true} :any]
+                        ['demo/e {:optional true} :any]
+                        [:demo/f {:optional true}]
+                        [:demo/g {:optional true}]
+                        [123 {:optional true} :any]]
+                       :clj
                        [:map
                         [:b {:optional true} :any]
                         ["c" {:optional true} :any]
@@ -66,7 +76,18 @@
                         [:demo/g {:optional true}]
                         [123 {:optional true} :any]])]
               [:args [:schema
-                      #?(:clj
+                      #?(:cljd
+                         [:*
+                          [:alt
+                           [:cat [:= :b] :any]
+                           [:cat [:= "c"] :any]
+                           [:cat [:= 'd] :any]
+                           [:cat [:= 'demo/e] :any]
+                           [:cat [:= :demo/f] :demo/f]
+                           [:cat [:= :demo/g] :demo/g]
+                           [:cat [:= 123] :any]
+                           [:cat [:not [:enum :b "c" 'd 'demo/e :demo/f :demo/g 123]] :any]]]
+                         :clj
                          [:*
                           [:alt
                            [:cat [:= :b] :any]
@@ -154,20 +175,38 @@
     :schema [:cat
              :any
              [:orn
-              [:map [:map
-                     [:b {:optional true} :any]
-                     ["c" {:optional true} :any]
-                     ['d {:optional true} :any]
-                     [:demo/e {:optional true}]
-                     ['demo/f {:optional true} :any]]]
+              ;; cljd: hash-map iteration order differs from clj's array-map
+              [:map #?(:cljd
+                       [:map
+                        [:b {:optional true} :any]
+                        ["c" {:optional true} :any]
+                        ['d {:optional true} :any]
+                        ['demo/f {:optional true} :any]
+                        [:demo/e {:optional true}]]
+                       :default
+                       [:map
+                        [:b {:optional true} :any]
+                        ["c" {:optional true} :any]
+                        ['d {:optional true} :any]
+                        [:demo/e {:optional true}]
+                        ['demo/f {:optional true} :any]])]
               [:args [:*
-                      [:alt
-                       [:cat [:= :b] :any]
-                       [:cat [:= "c"] :any]
-                       [:cat [:= 'd] :any]
-                       [:cat [:= :demo/e] :demo/e]
-                       [:cat [:= 'demo/f] :any]
-                       [:cat [:not [:enum :b "c" 'd :demo/e 'demo/f]] :any]]]]]]}
+                      #?(:cljd
+                         [:alt
+                          [:cat [:= :b] :any]
+                          [:cat [:= "c"] :any]
+                          [:cat [:= 'd] :any]
+                          [:cat [:= 'demo/f] :any]
+                          [:cat [:= :demo/e] :demo/e]
+                          [:cat [:not [:enum :b "c" 'd 'demo/f :demo/e]] :any]]
+                         :default
+                         [:alt
+                          [:cat [:= :b] :any]
+                          [:cat [:= "c"] :any]
+                          [:cat [:= 'd] :any]
+                          [:cat [:= :demo/e] :demo/e]
+                          [:cat [:= 'demo/f] :any]
+                          [:cat [:not [:enum :b "c" 'd :demo/e 'demo/f]] :any]])]]]]}
    {:name "Nested Keyword argument"
     :bind '[[& {:keys [a b] :as opts}]
             & {:keys [a b] :as opts}]
@@ -346,7 +385,7 @@
                            (is (not= ::m/invalid arglist)))
                          (testing "errors"
                            (doseq [error errors]
-                             (is (thrown? #?(:clj Exception, :cljs js/Error) (md/parse error)))))))))]
+                             (is (thrown? #?(:cljd dynamic :clj Exception :cljs js/Error) (md/parse error)))))))))]
 
     (testing "parsing schematized syntax"
       (let [syntax '[x :- :int]]
@@ -355,7 +394,7 @@
           (is (= [:cat :int] (:schema (md/parse syntax)))))
 
         (testing "fails if inline-schemas is disables"
-          (is (thrown? #?(:clj Exception, :cljs js/Error) (md/parse syntax {::md/inline-schemas false}))))))
+          (is (thrown? #?(:cljd dynamic :clj Exception :cljs js/Error) (md/parse syntax {::md/inline-schemas false}))))))
 
     (testing "vanilla clojure"
       (test-all expectations))
@@ -383,7 +422,7 @@
   ([a] (my-var a nil))
   ([a & bs] [a bs]))
 
-#?(:clj
+#?(:cljd nil :clj
    (deftest infer-test
      (is (= [:function
              [:=> [:cat :any] :any]

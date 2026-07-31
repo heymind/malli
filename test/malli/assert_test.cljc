@@ -5,20 +5,21 @@
    [malli.core :refer [assert]]))
 
 
-(set! *assert* true)
+;; cljd: no *assert* var; assert expansion always keeps the check there.
+#?(:cljd nil :default (set! *assert* true))
 
 (deftest assert-throws-test
-  (is (thrown? #?(:clj Exception, :cljs js/Error)
+  (is (thrown? #?(:cljd dynamic :clj Exception :cljs js/Error)
                (assert :int "42" )))
-  (is (thrown? #?(:clj Exception, :cljs js/Error)
+  (is (thrown? #?(:cljd dynamic :clj Exception :cljs js/Error)
                (assert int? "42" )))
-  (is (thrown? #?(:clj Exception, :cljs js/Error)
+  (is (thrown? #?(:cljd dynamic :clj Exception :cljs js/Error)
                (assert string? 42)))
-  (is (thrown? #?(:clj Exception, :cljs js/Error)
+  (is (thrown? #?(:cljd dynamic :clj Exception :cljs js/Error)
                (assert int? nil)))
-  (is (thrown? #?(:clj Exception, :cljs js/Error)
+  (is (thrown? #?(:cljd dynamic :clj Exception :cljs js/Error)
                (assert [:map [:a int?]] {:a "42"})))
-  (is (thrown? #?(:clj Exception, :cljs js/Error)
+  (is (thrown? #?(:cljd dynamic :clj Exception :cljs js/Error)
                (assert ::invalid-schema 42))))
 
 (deftest assert-checked-and-does-not-throw

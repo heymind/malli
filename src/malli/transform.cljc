@@ -5,11 +5,12 @@
             [clojure.math :as math]
             #?(:cljs [goog.date.UtcDateTime])
             #?(:cljs [goog.date.Date]))
-  #?(:clj (:import (java.time Instant ZoneId)
-                   (java.time.format DateTimeFormatter DateTimeFormatterBuilder)
-                   (java.time.temporal ChronoField)
-                   (java.net URI)
-                   (java.util Date UUID))))
+  #?@(:cljd []
+      :clj [(:import (java.time Instant ZoneId)
+                     (java.time.format DateTimeFormatter DateTimeFormatterBuilder)
+                     (java.time.temporal ChronoField)
+                     (java.net URI)
+                     (java.util Date UUID))]))
 
 (def ^:dynamic *max-compile-depth* 10)
 
@@ -24,8 +25,8 @@
 
     (and (map? ?interceptor) (contains? ?interceptor :compile))
     (let [compiled (::compiled options 0)
-          options (assoc options ::compiled (inc ^long compiled))]
-      (when (>= ^long compiled ^long *max-compile-depth*)
+          options (assoc options ::compiled (inc #?(:cljd compiled :default ^long compiled)))]
+      (when (>= #?(:cljd compiled :default ^long compiled) #?(:cljd *max-compile-depth* :default ^long *max-compile-depth*))
         (m/-fail! ::too-deep-compilation {:this ?interceptor, :schema schema, :options options}))
       (when-let [interceptor (-interceptor ((:compile ?interceptor) schema options) schema options)]
         (merge
@@ -51,7 +52,7 @@
 
     :else (m/-fail! ::invalid-transformer {:value ?interceptor})))
 
-(defn -safe [f] #(try (f %) (catch #?(:clj Exception, :cljs js/Error) _ %)))
+(defn -safe [f] #(try (f %) (catch #?(:cljd dynamic :clj Exception :cljs js/Error) _ %)))
 
 ;;
 ;; from strings
@@ -59,18 +60,23 @@
 
 (defn -string->long [x]
   (if (string? x)
-    (try #?(:clj  (Long/parseLong x)
+    (try #?(:cljd (let [v (int.tryParse x)] (if (nil? v) x v))
+            :clj  (Long/parseLong x)
             :cljs (let [x' (if (re-find #"\D" (subs x 1)) ##NaN (js/parseInt x 10))]
                     (cond
                       (js/isNaN x') x
                       (> x' js/Number.MAX_SAFE_INTEGER) x
                       (< x' js/Number.MIN_SAFE_INTEGER) x
                       :else x')))
-         (catch #?(:clj Exception, :cljs js/Error) _ x))
+         (catch #?(:cljd dynamic :clj Exception :cljs js/Error) _ x))
     x))
 
 (defn parse-float [s]
-  #?(:clj
+  #?(:cljd
+     (if (string? s)
+       (double.tryParse s)
+       (throw (Exception. (str "Expected string, got " (if (nil? s) "nil" (.-runtimeType s))))))
+     :clj
      (if (string? s)
        (try
          (Float/parseFloat s)
@@ -87,14 +93,14 @@
 
 (defn -string->double [x]
   (if (string? x)
-    (or (parse-double x) x)
+    (or #?(:cljd (double.tryParse x) :default (parse-double x)) x)
     x))
 
 (defn -number->float [x]
-  (if (number? x) (float x) x))
+  (if (number? x) #?(:cljd (.toDouble x) :default (float x)) x))
 
 (defn -number->double [x]
-  (if (number? x) (double x) x))
+  (if (number? x) #?(:cljd (.toDouble x) :default (double x)) x))
 
 (defn -number->long [x]
   (cond
@@ -118,7 +124,8 @@
 (defn -string->uuid [x]
   (if (string? x)
     (if-let [x (re-matches uuid-re x)]
-      #?(:clj  (UUID/fromString x)
+      #?(:cljd (uuid x)
+         :clj  (UUID/fromString x)
          :cljs (uuid x))
       x)
     x))
@@ -135,7 +142,7 @@
        x)))
 
 #?(:clj
-   (def ^DateTimeFormatter +string->date-format+
+   (def ^#?(:cljd Object :default DateTimeFormatter) +string->date-format+
      (-> (DateTimeFormatterBuilder.)
          (.appendPattern "yyyy-MM-dd['T'HH:mm:ss]")
          (.optionalStart)
@@ -153,9 +160,10 @@
 
 (defn -string->date [x]
   (if (string? x)
-    (try #?(:clj  (Date/from (Instant/from (.parse +string->date-format+ x)))
+    (try #?(:cljd (DateTime.parse x)
+            :clj  (Date/from (Instant/from (.parse +string->date-format+ x)))
             :cljs (js/Date. (.getTime (goog.date.UtcDateTime/fromIsoString x))))
-         (catch #?(:clj Exception, :cljs js/Error) _ x))
+         (catch #?(:cljd dynamic :clj Exception :cljs js/Error) _ x))
     x))
 
 #?(:clj
@@ -181,15 +189,16 @@
 (defn -any->any [x] x)
 
 #?(:clj
-   (def ^DateTimeFormatter +date->string-format+
+   (def ^#?(:cljd Object :default DateTimeFormatter) +date->string-format+
      (-> (DateTimeFormatter/ofPattern "yyyy-MM-dd'T'HH:mm:ss.SSSXXX")
          (.withZone (ZoneId/of "UTC")))))
 
 (defn -date->string [x]
   (if (inst? x)
-    (try #?(:clj  (.format +date->string-format+ (Instant/ofEpochMilli (inst-ms x)))
+    (try #?(:cljd (.toIso8601String x)
+            :clj  (.format +date->string-format+ (Instant/ofEpochMilli (inst-ms x)))
             :cljs (.toISOString x))
-         (catch #?(:clj Exception, :cljs js/Error) _ x))
+         (catch #?(:cljd dynamic :clj Exception :cljs js/Error) _ x))
     x))
 
 (defn -transform-map-keys

@@ -109,8 +109,21 @@
     (seq elems) (into (map #(-transform % options false) elems))
     rest (conj (-transform (:arg (:values rest)) options true))))
 
-(defn -unschematize [x]
-  (walk/prewalk #(cond-> % (and (map? %) (:- %)) (dissoc :- :schema)) x))
+;; cljd: Tags is a deftype (not a record), so generic walk won't descend into
+;; it. Mirror the same semantics with an explicit recursion over :values.
+#?(:cljd (defn -unschematize [x]
+           (letfn [(f [x]
+                     (cond
+                       (m/tag? x) (m/tag (:key x) (f (:value x)))
+                       (m/tags? x) (m/tags (f (:values x)))
+                       ;; mirror prewalk semantics: dissoc only when :- present,
+                       ;; and walk keys too (binding maps can have vector keys)
+                       (map? x) (into {} (map (fn [[k v]] [(f k) (f v)])) (cond-> x (:- x) (dissoc :- :schema)))
+                       (coll? x) (into (empty x) (map f) x)
+                       :else x))]
+             (f x)))
+   :default (defn -unschematize [x]
+              (walk/prewalk #(cond-> % (and (map? %) (:- %)) (dissoc :- :schema)) x)))
 
 (defn -function-schema
   ([arglists] (-function-schema arglists nil))

@@ -35,10 +35,17 @@
 
   (:refer-clojure :exclude [+ * repeat cat])
   (:require [malli.impl.util :as miu])
-  #?(:bb  (:import [java.util ArrayDeque])
-     :clj (:import [java.util ArrayDeque]
-                   [clojure.lang Util Murmur3]
-                   [java.lang.reflect Array])))
+  #?@(:cljd []
+      :bb  [(:import [java.util ArrayDeque])]
+      :clj [(:import [java.util ArrayDeque]
+                     [clojure.lang Util Murmur3]
+                     [java.lang.reflect Array])]))
+
+;; cljd compat shims: no unchecked-* ops on Dart, plain arithmetic has the
+;; same wrap-around semantics there. Qualified to dodge the local exclusion of +.
+#?(:cljd (do (defn- unchecked-inc [x] (clojure.core/inc x))
+             (defn- unchecked-add [a b] (clojure.core/+ a b))
+             (defn- unchecked-dec [x] (clojure.core/dec x))))
 
 ;;;; # Driver Protocols
 
@@ -194,7 +201,7 @@
 
 ;; cyclic ref avoidance here as well for malli.core/tags?
 (defn catn-unparser [tags? & unparsers]
-  (let [unparsers (apply array-map (mapcat identity unparsers))]
+  (let [unparsers #?(:cljd (into {} unparsers) :default (apply array-map (mapcat identity unparsers)))]
     (fn [m]
       (if (and (tags? m) (= (count (:values m)) (count unparsers)))
         (miu/-reduce-kv-valid (fn [coll tag unparser]
@@ -459,28 +466,30 @@
 
 ;;;; # Shared Drivers
 
-(defn- make-stack [] #?(:clj (ArrayDeque.), :cljs #js []))
+(defn- make-stack [] #?(:cljd #dart [], :clj (ArrayDeque.), :cljs #js []))
 
-(defn- empty-stack? [^ArrayDeque stack] #?(:clj (.isEmpty stack), :cljs (zero? (alength stack))))
+(defn- empty-stack? [stack] #?(:cljd (zero? (count stack)), :clj (.isEmpty ^ArrayDeque stack), :cljs (zero? (alength stack))))
 
 (defprotocol ^:private ICache
   (ensure-cached! [cache f pos regs]))
 
-(deftype ^:private CacheEntry [^long hash f ^long pos regs])
+(deftype ^:private CacheEntry #?(:cljd [hash f pos regs] :default [^long hash f ^long pos regs]))
 
-#?(:clj (set! *unchecked-math* true))
+#?(:cljd nil :clj (set! *unchecked-math* true))
 
 ;; Custom hash set so that Cljs Malli users can have decent perf without having to to set up Closure ES6 Set polyfill.
 ;; Uses quadratic probing with power-of-two sizes and triangular numbers, what a nice trick!
 (deftype Cache
-  #?(:clj  [^:unsynchronized-mutable ^"[Ljava.lang.Object;" values, ^:unsynchronized-mutable ^long size]
+  #?(:cljd [^:mutable values, ^:mutable size]
+     :clj  [^:unsynchronized-mutable ^"[Ljava.lang.Object;" values, ^:unsynchronized-mutable ^long size]
      :cljs [^:mutable values, ^:mutable size])
   ICache
   (ensure-cached! [_ f pos regs]
     (when (> (unchecked-inc size) (bit-shift-right (alength values) 1)) ; potential new load factor > 0.5
       ;; Rehash:
       (let [capacity* (bit-shift-left (alength values) 1)
-            ^objects values* #?(:bb   (object-array capacity*)
+            ^#?(:cljd #/(List dynamic) :default objects) values* #?(:cljd (List.generate capacity* (fn ^some [_] nil))
+                                :bb   (object-array capacity*)
                                 :clj (Array/newInstance Object capacity*)
                                 :cljs (object-array capacity*))
             max-index (unchecked-dec capacity*)]
@@ -503,9 +512,10 @@
 
     (let [capacity (alength values)
           max-index (unchecked-dec capacity)
-          #?@(:clj [pos (.longValue ^Long pos)])
+          #?@(:cljd [] :clj [pos (.longValue ^Long pos)])
           ;; Unfortunately `hash-combine` hashes its second argument on clj and neither argument on cljs:
-          h #?(:bb   (-> (hash f) (hash-combine pos) (hash-combine regs))
+          h #?(:cljd (-> (hash f) (hash-combine (hash pos)) (hash-combine (hash regs)))
+               :bb   (-> (hash f) (hash-combine pos) (hash-combine regs))
                :clj (-> (.hashCode ^Object f) (Util/hashCombine (Murmur3/hashLong pos)) (Util/hashCombine (Util/hash regs)))
                :cljs (-> (hash f) (hash-combine (hash pos)) (hash-combine (hash regs))))]
       (loop [i (bit-and h max-index), collisions 0]
@@ -522,44 +532,51 @@
             (set! size (unchecked-inc size))
             false))))))
 
-(defn- make-cache [] (Cache. (object-array 2) 0))
+(defn- make-cache []
+  ;; the hinted local forces List<dynamic> via downward inference; an inline
+  ;; (List.generate 2 #(nil)) would infer List<Null> and explode on first aset
+  (Cache. #?(:cljd (let [^#/(List dynamic) values (List.generate 2 (fn [_] nil))] values)
+             :default (object-array 2))
+            0))
 
-#?(:clj (set! *unchecked-math* false))
+#?(:cljd nil :clj (set! *unchecked-math* false))
 
 (deftype ^:private CheckDriver
-  #?(:clj  [^:unsynchronized-mutable ^boolean success, ^ArrayDeque stack, cache]
+  #?(:cljd [^:mutable success, stack, cache]
+     :clj  [^:unsynchronized-mutable ^boolean success, ^ArrayDeque stack, cache]
      :cljs [^:mutable success, stack, cache])
 
   Driver
   (succeed! [_] (set! success (boolean true)))
   (succeeded? [_] success)
-  (pop-thunk! [_] (when-not (empty-stack? stack) (.pop stack)))
+  (pop-thunk! [_] (when-not (empty-stack? stack) #?(:cljd (.removeLast stack) :default (.pop stack))))
 
   IValidationDriver
-  (noncaching-park-validator! [self validator regs pos coll k] (.push stack #(validator self regs pos coll k)))
+  (noncaching-park-validator! [self validator regs pos coll k] #?(:cljd (.add stack #(validator self regs pos coll k)) :default (.push stack #(validator self regs pos coll k))))
   (park-validator! [self validator regs pos coll k]
     (when-not (ensure-cached! cache validator pos regs)
       (noncaching-park-validator! self validator regs pos coll k))))
 
 (deftype ^:private ParseDriver
-  #?(:clj  [^:unsynchronized-mutable ^boolean success, ^ArrayDeque stack, cache
+  #?(:cljd [^:mutable success, stack, cache, ^:mutable result]
+     :clj  [^:unsynchronized-mutable ^boolean success, ^ArrayDeque stack, cache
             ^:unsynchronized-mutable result]
      :cljs [^:mutable success, stack, cache, ^:mutable result])
 
   Driver
   (succeed! [_] (set! success (boolean true)))
   (succeeded? [_] success)
-  (pop-thunk! [_] (when-not (empty-stack? stack) (.pop stack)))
+  (pop-thunk! [_] (when-not (empty-stack? stack) #?(:cljd (.removeLast stack) :default (.pop stack))))
 
   IValidationDriver
-  (noncaching-park-validator! [self validator regs pos coll k] (.push stack #(validator self regs pos coll k)))
+  (noncaching-park-validator! [self validator regs pos coll k] #?(:cljd (.add stack #(validator self regs pos coll k)) :default (.push stack #(validator self regs pos coll k))))
   (park-validator! [self validator regs pos coll k]
     (when-not (ensure-cached! cache validator pos regs)
       (noncaching-park-validator! self validator regs pos coll k)))
 
   IParseDriver
   (noncaching-park-transformer! [driver transformer regs coll* pos coll k]
-    (.push stack #(transformer driver regs coll* pos coll k)))
+    #?(:cljd (.add stack #(transformer driver regs coll* pos coll k)) :default (.push stack #(transformer driver regs coll* pos coll k))))
   (park-transformer! [driver transformer regs coll* pos coll k]
     (when-not (ensure-cached! cache transformer pos regs)
       (noncaching-park-transformer! driver transformer regs coll* pos coll k)))
@@ -585,17 +602,18 @@
 ;;;; # Explainer
 
 (deftype ^:private ExplanationDriver
-  #?(:clj  [^:unsynchronized-mutable ^boolean success, ^ArrayDeque stack, cache
+  #?(:cljd [^:mutable success, stack, cache, in, ^:mutable errors-max-pos, ^:mutable errors]
+     :clj  [^:unsynchronized-mutable ^boolean success, ^ArrayDeque stack, cache
             in, ^:unsynchronized-mutable errors-max-pos, ^:unsynchronized-mutable errors]
      :cljs [^:mutable success, stack, cache, in, ^:mutable errors-max-pos, ^:mutable errors])
 
   Driver
   (succeed! [_] (set! success (boolean true)))
   (succeeded? [_] success)
-  (pop-thunk! [_] (when-not (empty-stack? stack) (.pop stack)))
+  (pop-thunk! [_] (when-not (empty-stack? stack) #?(:cljd (.removeLast stack) :default (.pop stack))))
 
   IExplanationDriver
-  (noncaching-park-explainer! [self validator regs pos coll k] (.push stack #(validator self regs pos coll k)))
+  (noncaching-park-explainer! [self validator regs pos coll k] #?(:cljd (.add stack #(validator self regs pos coll k)) :default (.push stack #(validator self regs pos coll k))))
   (park-explainer! [self validator regs pos coll k]
     (when-not (ensure-cached! cache validator pos regs)
       (noncaching-park-explainer! self validator regs pos coll k)))

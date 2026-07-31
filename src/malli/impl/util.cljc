@@ -1,13 +1,14 @@
 (ns malli.impl.util
-  #?(:clj (:import #?(:bb  (clojure.lang MapEntry)
-                      :clj (clojure.lang MapEntry LazilyPersistentVector))
-                   (java.util.concurrent TimeoutException TimeUnit FutureTask))))
+  #?@(:cljd []
+      :clj [(:import #?(:bb  (clojure.lang MapEntry)
+                        :clj (clojure.lang MapEntry LazilyPersistentVector))
+                     (java.util.concurrent TimeoutException TimeUnit FutureTask))]))
 
-(def ^:const +max-size+ #?(:clj Long/MAX_VALUE, :cljs (.-MAX_VALUE js/Number)))
+(def ^:const +max-size+ #?(:cljd 9007199254740991, :clj Long/MAX_VALUE, :cljs (.-MAX_VALUE js/Number)))
 
-(defn -entry [k v] #?(:clj (MapEntry. k v), :cljs (MapEntry. k v nil)))
+(defn -entry [k v] #?(:cljd (MapEntry. k v), :clj (MapEntry. k v), :cljs (MapEntry. k v nil)))
 
-(defn -invalid? [x] #?(:clj (identical? x :malli.core/invalid), :cljs (keyword-identical? x :malli.core/invalid)))
+(defn -invalid? [x] #?(:cljd (identical? x :malli.core/invalid), :clj (identical? x :malli.core/invalid), :cljs (keyword-identical? x :malli.core/invalid)))
 (defn -map-valid [f v] (if (-invalid? v) v (f v)))
 (defn -map-invalid [f v] (if (-invalid? v) (f v) v))
 (defn -reduce-kv-valid [f init coll] (reduce-kv (comp #(-map-invalid reduced %) f) init coll))
@@ -22,7 +23,8 @@
 
 (defn -vmap
   ([os] (-vmap identity os))
-  ([f os] #?(:clj  (let [c (count os)]
+  ([f os] #?(:cljd (into [] (map f) os)
+             :clj  (let [c (count os)]
                      (if-not (zero? c)
                        (let [oa (object-array c), iter (.iterator ^Iterable os)]
                          (loop [n 0] (when (.hasNext iter) (aset oa n (f (.next iter))) (recur (unchecked-inc n))))
@@ -30,13 +32,13 @@
                             :clj (LazilyPersistentVector/createOwning oa))) []))
              :cljs (into [] (map f) os))))
 
-#?(:clj
-   (defn ^:no-doc -run [^Runnable f ms]
-     (let [task (FutureTask. f), t (Thread. task)]
-       (try
-         (.start t) (.get task ms TimeUnit/MILLISECONDS)
-         (catch TimeoutException _ (.cancel task true) ::timeout)
-         (catch Exception e (.cancel task true) (throw e))))))
+#?(:cljd nil
+   :clj (defn ^:no-doc -run [^Runnable f ms]
+          (let [task (FutureTask. f), t (Thread. task)]
+            (try
+              (.start t) (.get task ms TimeUnit/MILLISECONDS)
+              (catch TimeoutException _ (.cancel task true) ::timeout)
+              (catch Exception e (.cancel task true) (throw e))))))
 
 #?(:clj
    (defmacro -combine-n
@@ -65,11 +67,13 @@
             ~else)))))
 
 (def ^{:arglists '([[& preds]])} -every-pred
-  #?(:clj  (-pred-composer and 16)
+  #?(:cljd (fn [preds] (fn [m] (boolean (reduce #(or (%2 m) (reduced false)) true preds))))
+     :clj  (-pred-composer and 16)
      :cljs (fn [preds] (fn [m] (boolean (reduce #(or (%2 m) (reduced false)) true preds))))))
 
 (def ^{:arglists '([[& preds]])} -some-pred
-  #?(:clj  (-pred-composer or 16)
+  #?(:cljd (fn [preds] (fn [x] (boolean (some #(% x) preds))))
+     :clj  (-pred-composer or 16)
      :cljs (fn [preds] (fn [x] (boolean (some #(% x) preds))))))
 
 (defmacro predicate-schemas* [var-syms]

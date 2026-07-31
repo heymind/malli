@@ -7,14 +7,18 @@
             [malli.impl.util :as miu]
             [malli.registry :as mr]
             [malli.sci :as ms])
-  #?(:clj (:import #?(:bb  (clojure.lang Associative IPersistentCollection MapEntry IPersistentVector PersistentArrayMap)
-                      :clj (clojure.lang Associative IPersistentCollection MapEntry IPersistentVector LazilyPersistentVector PersistentArrayMap))
-                   (java.util.concurrent.atomic AtomicReference)
-                   (java.util.regex Pattern))))
+  #?@(:cljd []
+      :clj [(:import #?(:bb  (clojure.lang Associative IPersistentCollection MapEntry IPersistentVector PersistentArrayMap)
+                        :clj (clojure.lang Associative IPersistentCollection MapEntry IPersistentVector LazilyPersistentVector PersistentArrayMap))
+                     (java.util.concurrent.atomic AtomicReference)
+                     (java.util.regex Pattern))]))
 
 (declare schema schema? into-schema into-schema? type eval default-registry
          -simple-schema -val-schema -ref-schema -schema-schema -registry
          parser unparser ast from-ast -instrument ^:private -safely-countable?)
+
+;; cljd compat shims: Dart ints need no coercion and have no unchecked variants.
+#?(:cljd (defn- unchecked-inc-int [x] (clojure.core/inc x)))
 
 ;;
 ;; protocols and records
@@ -99,14 +103,14 @@
 (defprotocol ParserInfo
   (-parser-info [this opts]))
 
-(defn -ref-schema? [x] (#?(:clj instance?, :cljs implements?) malli.core.RefSchema x))
-(defn -entry-parser? [x] (#?(:clj instance?, :cljs implements?) malli.core.EntryParser x))
-(defn -entry-schema? [x] (#?(:clj instance?, :cljs implements?) malli.core.EntrySchema x))
-(defn -cached? [x] (#?(:clj instance?, :cljs implements?) malli.core.Cached x))
-(defn -ast? [x] (#?(:clj instance?, :cljs implements?) malli.core.AST x))
-(defn -transformer? [x] (#?(:clj instance?, :cljs implements?) malli.core.Transformer x))
+(defn -ref-schema? [x] #?(:cljd (satisfies? RefSchema x), :clj (instance? malli.core.RefSchema x), :cljs (implements? malli.core.RefSchema x)))
+(defn -entry-parser? [x] #?(:cljd (satisfies? EntryParser x), :clj (instance? malli.core.EntryParser x), :cljs (implements? malli.core.EntryParser x)))
+(defn -entry-schema? [x] #?(:cljd (satisfies? EntrySchema x), :clj (instance? malli.core.EntrySchema x), :cljs (implements? malli.core.EntrySchema x)))
+(defn -cached? [x] #?(:cljd (satisfies? Cached x), :clj (instance? malli.core.Cached x), :cljs (implements? malli.core.Cached x)))
+(defn -ast? [x] #?(:cljd (satisfies? AST x), :clj (instance? malli.core.AST x), :cljs (implements? malli.core.AST x)))
+(defn -transformer? [x] #?(:cljd (satisfies? Transformer x), :clj (instance? malli.core.Transformer x), :cljs (implements? malli.core.Transformer x)))
 
-(extend-type #?(:clj Object, :cljs default)
+(extend-type #?(:cljd Object, :clj Object, :cljs default)
   FunctionSchema
   (-function-schema? [_] false)
   (-function-info [_])
@@ -161,7 +165,22 @@
 #?(:cljs (defn -pr-writer-schema [obj writer opts]
            (-pr-writer (-form ^Schema obj) writer opts)))
 
-(defrecord Tag [key value])
+;; cljd: records are avoided here because (a) malli.core shadows cljd.core/-lookup
+;; with its own private fn, which breaks the bare -lookup calls emitted by record
+;; machinery, and (b) a field named `values` (see Tags below) would collide with
+;; dart:core Map.values. Hand-rolled minimal record behavior instead.
+#?(:cljd (deftype Tag [key value]
+           cljd.core/ILookup
+           (-lookup [_ k] (case k :key key :value value nil))
+           (-lookup [_ k not-found] (case k :key key :value value not-found))
+           cljd.core/IEquiv
+           (-equiv [_ other] (and (instance? Tag other) (= key (.-key other)) (= value (.-value other))))
+           ;; value-based hash is required alongside IEquiv: without it Dart's
+           ;; identity hashCode is used, so equal Tags hash differently and
+           ;; hash-map iteration order becomes non-deterministic across runs
+           cljd.core/IHash
+           (-hash [_] (hash [::tag key value])))
+   :default (defrecord Tag [key value]))
 
 (defn tag
   "A tagged value, used eg. for results of `parse` for `:orn` schemas."
@@ -171,7 +190,18 @@
   "Is this a value constructed with `tag`?"
   [x] (instance? Tag x))
 
-(defrecord Tags [values])
+;; cljd: a record field named `values` collides with the dart:core Map.values
+;; getter that cljd records implement via MapMixin, so hand-roll the tiny
+;; bit of record behavior malli relies on: :values lookup, equality, type test.
+#?(:cljd (deftype Tags [values]
+           cljd.core/ILookup
+           (-lookup [_ k] (when (= k :values) values))
+           (-lookup [_ k not-found] (if (= k :values) values not-found))
+           cljd.core/IEquiv
+           (-equiv [_ other] (and (instance? Tags other) (= values (.-values other))))
+           cljd.core/IHash
+           (-hash [_] (hash [::tags values])))
+   :default (defrecord Tags [values]))
 
 (defn tags
   "A collection of tagged values. `values` should be a map from tag to value.
@@ -206,7 +236,7 @@
   ([type] (-fail! type nil))
   ([type data] (throw (-exception type data))))
 
-(defn -safe-pred [f] #(try (boolean (f %)) (catch #?(:clj Exception, :cljs js/Error) _ false)))
+(defn -safe-pred [f] #(try (boolean (f %)) (catch #?(:cljd dynamic :clj Exception :cljs js/Error) _ false)))
 
 (defn -keyword->string [x]
   (if (keyword? x)
@@ -229,12 +259,12 @@
   ([type properties children min max]
    (when (-check-children?)
      (when-let [size (and (or (sequential? children) (nil? children)) (count children))]
-       (when (or (and min (< size ^long min)) (and max (> size ^long max)))
+       (when (or (and min (< size #?(:cljd min :default ^long min))) (and max (> size #?(:cljd max :default ^long max))))
          (-fail! ::child-error {:type type, :properties properties, :children children, :min min, :max max}))))))
 
 (defn -pointer [id schema options] (-into-schema (-schema-schema {:id id}) nil [schema] options))
 
-(defn -reference? [?schema] (or (string? ?schema) (qualified-ident? ?schema) (var? ?schema)))
+(defn -reference? [?schema] (or (string? ?schema) (qualified-ident? ?schema) #?(:cljd false :default (var? ?schema))))
 
 (defn -lazy [ref options] (-into-schema (-ref-schema {:lazy true}) nil [ref] options))
 
@@ -329,7 +359,7 @@
 (defn- -lookup [?schema options]
   (let [registry (-registry options)]
     (or (mr/-schema registry ?schema)
-        (when-some [p (some-> registry (mr/-schema (c/type ?schema)))]
+        (when-some [p (some-> registry (mr/-schema #?(:cljd (.-runtimeType ?schema) :default (c/type ?schema))))]
           (when (schema? ?schema)
             (when (= p (-parent ?schema))
               (-fail! ::infinitely-expanding-schema {:schema ?schema})))
@@ -493,9 +523,12 @@
                       :always (->> (filter (fn [e] (-> e last some?)))))]
        (-set-children schema children)))))
 
-(defn- -parse-entry [e naked-keys lazy-refs options i ^objects -children ^objects -forms ^objects -keyset]
+(defn- -parse-entry [e naked-keys lazy-refs options i
+                     ^#?(:cljd #/(List dynamic) :default objects) -children
+                     ^#?(:cljd #/(List dynamic) :default objects) -forms
+                     ^#?(:cljd #/(List dynamic) :default objects) -keyset]
   (letfn [(-collect [k c f i]
-            (let [i (int i)]
+            (let [i #?(:cljd i :default (int i))]
               (aset -keyset (* 2 i) k)
               (aset -keyset (inc (* 2 i)) {:order i})
               (aset -children i c)
@@ -545,8 +578,11 @@
         (-fail! ::invalid-entry {:entry e})))))
 
 (defn -eager-entry-parser [children props options]
-  (letfn [(-vec [^objects arr] #?(:bb (vec arr) :clj (LazilyPersistentVector/createOwning arr), :cljs (vec arr)))
-          (-map [^objects arr] #?(:bb   (let [m (apply array-map arr)]
+  (letfn [(-vec [^#?(:cljd #/(List dynamic) :default objects) arr] #?(:cljd (vec arr) :bb (vec arr) :clj (LazilyPersistentVector/createOwning arr), :cljs (vec arr)))
+          (-map [^#?(:cljd #/(List dynamic) :default objects) arr] #?(:cljd (let [m (into {} (map vec) (partition 2 arr))]
+                                                                              (when-not (= (* 2 (count m)) (count arr))
+                                                                                (-fail! ::duplicate-keys {:arr arr})) m)
+                                  :bb   (let [m (apply array-map arr)]
                                           (when-not (= (* 2 (count m)) (count arr))
                                             (-fail! ::duplicate-keys {:arr arr})) m)
                                   :clj (try (PersistentArrayMap/createWithCheck arr)
@@ -554,20 +590,22 @@
                                   :cljs (let [m (apply array-map arr)]
                                           (when-not (= (* 2 (count m)) (count arr))
                                             (-fail! ::duplicate-keys {:arr arr})) m)))
-          (-arange [^objects arr to]
-           #?(:clj (let [-arr (object-array to)] (System/arraycopy arr 0 -arr 0 to) -arr)
+          (-arange [^#?(:cljd #/(List dynamic) :default objects) arr to]
+           #?(:cljd (.sublist arr 0 to)
+              :clj (let [-arr (object-array to)] (System/arraycopy arr 0 -arr 0 to) -arr)
               :cljs (.slice arr 0 to)))]
     (let [{:keys [naked-keys lazy-refs]} props
-          ca (object-array children)
+          ca #?(:cljd (List.of children) :default (object-array children))
           n (alength ca)
-          -children (object-array n)
-          -forms (object-array n)
-          -keyset (object-array (* 2 n))]
-      (loop [i (int 0), ci (int 0)]
+          -children #?(:cljd (List.filled n nil) :default (object-array n))
+          -forms #?(:cljd (List.filled n nil) :default (object-array n))
+          -keyset #?(:cljd (List.filled (* 2 n) nil) :default (object-array (* 2 n)))]
+      (loop [i 0, ci 0]
         (if (== ci n)
           (let [f (if (== ci i) -vec #(-vec (-arange % i)))]
             (-simple-entry-parser (-map -keyset) (f -children) (f -forms)))
-          (recur (int (-parse-entry (aget ca i) naked-keys lazy-refs options i -children -forms -keyset))
+          (recur #?(:cljd (-parse-entry (aget ca i) naked-keys lazy-refs options i -children -forms -keyset)
+                    :default (int (-parse-entry (aget ca i) naked-keys lazy-refs options i -children -forms -keyset)))
                  (unchecked-inc-int ci)))))))
 
 (defn -lazy-entry-parser [?children props options]
@@ -626,6 +664,10 @@
                              (if-let [entry (find m k)]
                                (assoc m k (t (val entry)))
                                m)) x ts))
+     :cljd (fn [x] (reduce (fn child-transformer [m [k t]]
+                             (if-let [entry (find m k)]
+                               (assoc m k (t (val entry)))
+                               m)) x ts))
      :clj  (let [not-found (Object.)]
              (apply -comp (map (fn child-transformer [[k t]]
                                  (fn [^Associative x]
@@ -641,6 +683,7 @@
 
 (defn -collection-transformer [t empty]
   #?(:bb   (fn [x] (into (when x empty) (map t) x))
+     :cljd (fn [x] (into (when x empty) (map t) x))
      :clj  (fn [x] (let [i (.iterator ^Iterable x)]
                      (loop [x ^IPersistentCollection empty]
                        (if (.hasNext i)
@@ -1280,6 +1323,7 @@
                                          (let [valid? (-validator value)
                                                default (boolean optional)]
                                            #?(:bb   (fn [m] (if-let [map-entry (find m key)] (valid? (val map-entry)) default))
+                                              :cljd (fn [m] (if-let [map-entry (find m key)] (valid? (val map-entry)) default))
                                               :clj  (let [not-found (Object.)]
                                                       (fn [^Associative m]
                                                         (let [val (.valAt m key not-found)]
@@ -1464,6 +1508,7 @@
   (or (nil? x)
       (counted? x)
       (indexed? x)
+      #?(:cljd (or (map? x) (string? x) (dart/is? x List)))
       ;; note: js/Object not ISeqable
       #?(:clj (instance? java.util.Map x))
       ;; many Seq's are List's, so just pick some popular classes
@@ -1622,7 +1667,7 @@
          (reify
            Schema
            (-validator [_]
-             (let [validators (into (array-map) (map-indexed vector (mapv -validator children)))]
+             (let [validators (into #?(:cljd {} :default (array-map)) (map-indexed vector (mapv -validator children)))]
                (fn [x] (and (vector? x)
                             (= (count x) size)
                             (reduce-kv
@@ -1727,7 +1772,7 @@
       (-check-children! :re properties children 1 1)
       (let [children (vec children)
             re (re-pattern child)
-            matches? #(and #?(:clj (instance? CharSequence %), :cljs (string? %))
+            matches? #(and #?(:cljd (string? %) :clj (instance? CharSequence %), :cljs (string? %))
                            (re-find re %))
             form (delay (if class? re (-simple-form parent properties children identity options)))
             cache (-create-cache options)]
@@ -1744,7 +1789,7 @@
                 (if-not (matches? x)
                   (conj acc (miu/-error path in this x))
                   acc)
-                (catch #?(:clj Exception, :cljs js/Error) e
+                (catch #?(:cljd dynamic :clj Exception :cljs js/Error) e
                   (conj acc (miu/-error path in this x (:type (ex-data e))))))))
           (-transformer [this transformer method options]
             (-intercepting (-value-transformer transformer this method options)))
@@ -1793,7 +1838,7 @@
                 (if-not (f x)
                   (conj acc (miu/-error path in this x))
                   acc)
-                (catch #?(:clj Exception, :cljs js/Error) e
+                (catch #?(:cljd dynamic :clj Exception :cljs js/Error) e
                   (conj acc (miu/-error path in this x (:type (ex-data e))))))))
           (-parser [this] (-simple-parser this))
           (-unparser [this] (-parser this))
@@ -2511,7 +2556,7 @@
 
 (defn into-schema?
   "Checks if x is a IntoSchema instance"
-  [x] (#?(:clj instance?, :cljs implements?) malli.core.IntoSchema x))
+  [x] #?(:cljd (satisfies? IntoSchema x), :clj (instance? malli.core.IntoSchema x), :cljs (implements? malli.core.IntoSchema x)))
 
 (defn into-schema
   "Creates a Schema instance out of type, optional properties map and children"
@@ -2562,7 +2607,7 @@
 
 (defn schema?
   "Checks if x is a Schema instance"
-  [x] (#?(:clj instance?, :cljs implements?) malli.core.Schema x))
+  [x] #?(:cljd (satisfies? Schema x), :clj (instance? malli.core.Schema x), :cljs (implements? malli.core.Schema x)))
 
 (defn schema
   "Creates a Schema object from any of the following:
@@ -2577,10 +2622,10 @@
    (cond
      (schema? ?schema) ?schema
      (into-schema? ?schema) (-into-schema ?schema nil nil options)
-     (vector? ?schema) (let [v #?(:clj ^IPersistentVector ?schema, :cljs ?schema)
-                             t (-lookup! #?(:clj (.nth v 0), :cljs (nth v 0)) v into-schema? true options)
-                             n #?(:bb (count v) :clj (.count v), :cljs (count v))
-                             ?p (when (> n 1) #?(:clj (.nth v 1), :cljs (nth v 1)))]
+     (vector? ?schema) (let [v #?(:cljd ?schema :clj ^IPersistentVector ?schema, :cljs ?schema)
+                             t (-lookup! #?(:cljd (nth v 0) :clj (.nth v 0) :cljs (nth v 0)) v into-schema? true options)
+                             n #?(:cljd (count v) :bb (count v) :clj (.count v), :cljs (count v))
+                             ?p (when (> n 1) #?(:cljd (nth v 1) :clj (.nth v 1) :cljs (nth v 1)))]
                          (if (or (nil? ?p) (map? ?p))
                            (into-schema t ?p (when (< 2 n) (subvec ?schema 2 n)) options)
                            (into-schema t nil (when (< 1 n) (subvec ?schema 1 n)) options)))
@@ -2781,7 +2826,7 @@
    `(assert ~?schema ~value nil))
 
   ([?schema value options]
-   (if *assert*
+   (if #?(:clj *assert* :cljd true :cljs *assert*)
      `(coerce ~?schema ~value nil ~options)
      value)))
 
@@ -2903,17 +2948,28 @@
                              'children children
                              'entries entries}}})
 
-(let [-fail! #(-fail! ::sci-not-available {:code %})
-      -eval? #(or (symbol? %) (string? %) (sequential? %))
-      -evaluator (memoize ms/evaluator)]
-  (defn eval
-    ([?code] (eval ?code nil))
-    ([?code options]
-     (cond (vector? ?code) ?code
-           (-eval? ?code) (if (::disable-sci options)
-                            (-fail! ?code)
-                            (((-evaluator (or (::sci-options options) (-default-sci-options)) -fail!)) ?code))
-           :else ?code))))
+;; cljd: defn inside a let body is invisible to the compiler's top-level scan;
+;; and since sci is unavailable anyway, eval of code degrades to ::sci-not-available
+;; (same observable behavior as the fail! path on JVM without the sci jar).
+#?(:cljd (defn eval
+           ([?code] (eval ?code nil))
+           ([?code options]
+            (cond (vector? ?code) ?code
+                  (or (symbol? ?code) (string? ?code) (sequential? ?code))
+                  (-fail! ::sci-not-available {:code ?code})
+                  :else ?code)))
+   :default
+   (let [-fail! #(-fail! ::sci-not-available {:code %})
+         -eval? #(or (symbol? %) (string? %) (sequential? %))
+         -evaluator (memoize ms/evaluator)]
+     (defn eval
+       ([?code] (eval ?code nil))
+       ([?code options]
+        (cond (vector? ?code) ?code
+              (-eval? ?code) (if (::disable-sci options)
+                               (-fail! ?code)
+                               (((-evaluator (or (::sci-options options) (-default-sci-options)) -fail!)) ?code))
+              :else ?code)))))
 
 ;;
 ;; schema walker
@@ -2940,7 +2996,8 @@
         (-register-var 'empty? empty? -safe-empty?))))
 
 (defn class-schemas []
-  {#?(:clj  Pattern,
+  {#?(:cljd RegExp,
+      :clj  Pattern,
       ;; closure will complain if you reference the global RegExp object.
       :cljs (c/type #"")) (-re-schema true)})
 
@@ -3100,15 +3157,17 @@
   ([ns name ?schema data key f]
    (try
      (swap! -function-schemas* assoc-in [key ns name] (merge data {:schema (f ?schema), :ns ns, :name name}))
-     (catch #?(:clj Throwable :cljs :default) ex
+     (catch #?(:cljd dynamic :clj Throwable :cljs :default) ex
        (-fail! ::register-function-schema {:ns ns, :name name, :schema ?schema, :data data, :key key, :exception ex})))))
 
 #?(:clj
    (defmacro => [given-sym value]
      (let [cljs-resolve (when (:ns &env) (ns-resolve 'cljs.analyzer.api 'resolve))
+           ;; requiring-resolve: cljd's host loader does not perform the
+           ;; clojure.walk require on the JVM side, so the alias is not bound.
            cljs-resolve-symbols (fn [env d]
-                                  (walk/postwalk (fn [x] (cond->> x (symbol? x) (or (:name (cljs-resolve env x)))))
-                                                 d))
+                                  ((requiring-resolve 'clojure.walk/postwalk) (fn [x] (cond->> x (symbol? x) (or (:name (cljs-resolve env x)))))
+                                                                             d))
            name-str (name given-sym)
            ns-str (str (or (not-empty (namespace given-sym)) *ns*))
            name' `'~(symbol name-str)
@@ -3119,7 +3178,8 @@
        ;; so it is visible in the (function-schemas :cljs) map at macroexpansion time.
        (if (:ns &env)
          (do
-           (-register-function-schema! (symbol ns-str) (symbol name-str) value' (meta given-sym) :cljs identity)
+           ;; requiring-resolve: on cljd's host the Dart-side defn is not a JVM var
+           ((requiring-resolve 'malli.core/-register-function-schema!) (symbol ns-str) (symbol name-str) value' (meta given-sym) :cljs identity)
            `(do (-register-function-schema! ~ns' ~name' ~value' ~(meta given-sym) :cljs identity) ~sym))
          `(do (-register-function-schema! ~ns' ~name' ~value' ~(meta given-sym)) ~sym)))))
 
