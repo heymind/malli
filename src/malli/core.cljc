@@ -523,10 +523,13 @@
                       :always (->> (filter (fn [e] (-> e last some?)))))]
        (-set-children schema children)))))
 
+;; cljd: params are Dart Lists (JVM: object arrays). Untyped List is fine for
+;; aset; upstream's ^objects hint stays on clj/cljs. Untyped meta keys are
+;; unreadable on clj, hence the conditional per-platform hint shape.
 (defn- -parse-entry [e naked-keys lazy-refs options i
-                     ^#?(:cljd #/(List dynamic) :default objects) -children
-                     ^#?(:cljd #/(List dynamic) :default objects) -forms
-                     ^#?(:cljd #/(List dynamic) :default objects) -keyset]
+                     ^#?(:cljd List :default objects) -children
+                     ^#?(:cljd List :default objects) -forms
+                     ^#?(:cljd List :default objects) -keyset]
   (letfn [(-collect [k c f i]
             (let [i #?(:cljd i :default (int i))]
               (aset -keyset (* 2 i) k)
@@ -578,8 +581,8 @@
         (-fail! ::invalid-entry {:entry e})))))
 
 (defn -eager-entry-parser [children props options]
-  (letfn [(-vec [^#?(:cljd #/(List dynamic) :default objects) arr] #?(:cljd (vec arr) :bb (vec arr) :clj (LazilyPersistentVector/createOwning arr), :cljs (vec arr)))
-          (-map [^#?(:cljd #/(List dynamic) :default objects) arr] #?(:cljd (let [m (into {} (map vec) (partition 2 arr))]
+  (letfn [(-vec [^#?(:cljd List :default objects) arr] #?(:cljd (vec arr) :bb (vec arr) :clj (LazilyPersistentVector/createOwning arr), :cljs (vec arr)))
+          (-map [^#?(:cljd List :default objects) arr] #?(:cljd (let [m (into {} (map vec) (partition 2 arr))]
                                                                               (when-not (= (* 2 (count m)) (count arr))
                                                                                 (-fail! ::duplicate-keys {:arr arr})) m)
                                   :bb   (let [m (apply array-map arr)]
@@ -590,7 +593,7 @@
                                   :cljs (let [m (apply array-map arr)]
                                           (when-not (= (* 2 (count m)) (count arr))
                                             (-fail! ::duplicate-keys {:arr arr})) m)))
-          (-arange [^#?(:cljd #/(List dynamic) :default objects) arr to]
+          (-arange [^#?(:cljd List :default objects) arr to]
            #?(:cljd (.sublist arr 0 to)
               :clj (let [-arr (object-array to)] (System/arraycopy arr 0 -arr 0 to) -arr)
               :cljs (.slice arr 0 to)))]
@@ -600,7 +603,7 @@
           -children #?(:cljd (List.filled n nil) :default (object-array n))
           -forms #?(:cljd (List.filled n nil) :default (object-array n))
           -keyset #?(:cljd (List.filled (* 2 n) nil) :default (object-array (* 2 n)))]
-      (loop [i 0, ci 0]
+      (loop [i #?(:cljd 0 :default (int 0)), ci #?(:cljd 0 :default (int 0))]
         (if (== ci n)
           (let [f (if (== ci i) -vec #(-vec (-arange % i)))]
             (-simple-entry-parser (-map -keyset) (f -children) (f -forms)))

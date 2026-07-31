@@ -200,17 +200,32 @@
         :malli.core/invalid))))
 
 ;; cyclic ref avoidance here as well for malli.core/tags?
-(defn catn-unparser [tags? & unparsers]
-  (let [unparsers #?(:cljd (into {} unparsers) :default (apply array-map (mapcat identity unparsers)))]
-    (fn [m]
-      (if (and (tags? m) (= (count (:values m)) (count unparsers)))
-        (miu/-reduce-kv-valid (fn [coll tag unparser]
-                                (if-some [kv (find (:values m) tag)]
-                                  (miu/-map-valid #(into coll %) (unparser (val kv)))
-                                  :malli.core/invalid))
-                              ;; `m` is in hash order, so have to iterate over `unparsers` to restore seq order:
-                              [] unparsers)
-        :malli.core/invalid))))
+;; cljd: no array-map, so iterate a vector of [tag unparser] pairs to keep
+;; the children order (which dictates the order of the unparsed output).
+#?(:cljd
+   (defn catn-unparser [tags? & unparsers]
+     (let [unparsers (vec unparsers)]
+       (fn [m]
+         (if (and (tags? m) (= (count (:values m)) (count unparsers)))
+           (reduce (fn [coll [tag unparser]]
+                     (miu/-map-invalid reduced
+                                       (if-some [kv (find (:values m) tag)]
+                                         (miu/-map-valid #(into coll %) (unparser (val kv)))
+                                         :malli.core/invalid)))
+                   [] unparsers)
+           :malli.core/invalid))))
+   :default
+   (defn catn-unparser [tags? & unparsers]
+     (let [unparsers (apply array-map (mapcat identity unparsers))]
+       (fn [m]
+         (if (and (tags? m) (= (count (:values m)) (count unparsers)))
+           (miu/-reduce-kv-valid (fn [coll tag unparser]
+                                   (if-some [kv (find (:values m) tag)]
+                                     (miu/-map-valid #(into coll %) (unparser (val kv)))
+                                     :malli.core/invalid))
+                                 ;; `m` is in hash order, so have to iterate over `unparsers` to restore seq order:
+                                 [] unparsers)
+           :malli.core/invalid)))))
 
 (defn cat-transformer
   ([] (fn [_ _ coll* pos coll k] (k coll* pos coll)))
@@ -488,7 +503,7 @@
     (when (> (unchecked-inc size) (bit-shift-right (alength values) 1)) ; potential new load factor > 0.5
       ;; Rehash:
       (let [capacity* (bit-shift-left (alength values) 1)
-            ^#?(:cljd #/(List dynamic) :default objects) values* #?(:cljd (List.generate capacity* (fn ^some [_] nil))
+            ^#?(:cljd List :default objects) values* #?(:cljd (List.generate capacity* (fn ^some [_] nil))
                                 :bb   (object-array capacity*)
                                 :clj (Array/newInstance Object capacity*)
                                 :cljs (object-array capacity*))
@@ -533,9 +548,10 @@
             false))))))
 
 (defn- make-cache []
-  ;; the hinted local forces List<dynamic> via downward inference; an inline
-  ;; (List.generate 2 #(nil)) would infer List<Null> and explode on first aset
-  (Cache. #?(:cljd (let [^#/(List dynamic) values (List.generate 2 (fn [_] nil))] values)
+  ;; cljd: growable List<dynamic> mirrors the JVM object-array semantics;
+  ;; List.generate's element fn is typed _ -> Null, so the result would infer
+  ;; List<Null> — aset via a List-typed local re-infers as List<dynamic>.
+  (Cache. #?(:cljd (let [^List values (List.generate 2 (fn [_] nil))] values)
              :default (object-array 2))
             0))
 
