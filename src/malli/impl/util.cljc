@@ -4,7 +4,9 @@
                         :clj (clojure.lang MapEntry LazilyPersistentVector))
                      (java.util.concurrent TimeoutException TimeUnit FutureTask))]))
 
-(def ^:const +max-size+ #?(:cljd 9007199254740991, :clj Long/MAX_VALUE, :cljs (.-MAX_VALUE js/Number)))
+;; cljd: ^:const on a plain literal is useless there, keep it on other platforms
+#?(:cljd (def +max-size+ 9007199254740991)
+   :default (def ^:const +max-size+ #?(:clj Long/MAX_VALUE, :cljs (.-MAX_VALUE js/Number))))
 
 (defn -entry [k v] #?(:cljd (MapEntry. k v), :clj (MapEntry. k v), :cljs (MapEntry. k v nil)))
 

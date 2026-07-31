@@ -174,7 +174,7 @@
            (-lookup [_ k] (case k :key key :value value nil))
            (-lookup [_ k not-found] (case k :key key :value value not-found))
            cljd.core/IEquiv
-           (-equiv [_ other] (and (instance? Tag other) (= key (.-key other)) (= value (.-value other))))
+           (-equiv [_ other] (and (instance? Tag other) (= key (.-key ^Tag other)) (= value (.-value ^Tag other))))
            ;; value-based hash is required alongside IEquiv: without it Dart's
            ;; identity hashCode is used, so equal Tags hash differently and
            ;; hash-map iteration order becomes non-deterministic across runs
@@ -198,7 +198,7 @@
            (-lookup [_ k] (when (= k :values) values))
            (-lookup [_ k not-found] (if (= k :values) values not-found))
            cljd.core/IEquiv
-           (-equiv [_ other] (and (instance? Tags other) (= values (.-values other))))
+           (-equiv [_ other] (and (instance? Tags other) (= values (.-values ^Tags other))))
            cljd.core/IHash
            (-hash [_] (hash [::tags values])))
    :default (defrecord Tags [values]))

@@ -97,10 +97,10 @@
     x))
 
 (defn -number->float [x]
-  (if (number? x) #?(:cljd (.toDouble x) :default (float x)) x))
+  (if (number? x) #?(:cljd (.toDouble ^num x) :default (float x)) x))
 
 (defn -number->double [x]
-  (if (number? x) #?(:cljd (.toDouble x) :default (double x)) x))
+  (if (number? x) #?(:cljd (.toDouble ^num x) :default (double x)) x))
 
 (defn -number->long [x]
   (cond
@@ -195,7 +195,7 @@
 
 (defn -date->string [x]
   (if (inst? x)
-    (try #?(:cljd (.toIso8601String x)
+    (try #?(:cljd (.toIso8601String ^DateTime x)
             :clj  (.format +date->string-format+ (Instant/ofEpochMilli (inst-ms x)))
             :cljs (.toISOString x))
          (catch #?(:cljd dynamic :clj Exception :cljs js/Error) _ x))

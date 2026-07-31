@@ -495,7 +495,7 @@
 ;; Custom hash set so that Cljs Malli users can have decent perf without having to to set up Closure ES6 Set polyfill.
 ;; Uses quadratic probing with power-of-two sizes and triangular numbers, what a nice trick!
 (deftype Cache
-  #?(:cljd [^:mutable values, ^:mutable size]
+  #?(:cljd [^:mutable ^List values, ^:mutable size]
      :clj  [^:unsynchronized-mutable ^"[Ljava.lang.Object;" values, ^:unsynchronized-mutable ^long size]
      :cljs [^:mutable values, ^:mutable size])
   ICache
@@ -558,7 +558,7 @@
 #?(:cljd nil :clj (set! *unchecked-math* false))
 
 (deftype ^:private CheckDriver
-  #?(:cljd [^:mutable success, stack, cache]
+  #?(:cljd [^:mutable success, ^List stack, cache]
      :clj  [^:unsynchronized-mutable ^boolean success, ^ArrayDeque stack, cache]
      :cljs [^:mutable success, stack, cache])
 
@@ -574,7 +574,7 @@
       (noncaching-park-validator! self validator regs pos coll k))))
 
 (deftype ^:private ParseDriver
-  #?(:cljd [^:mutable success, stack, cache, ^:mutable result]
+  #?(:cljd [^:mutable success, ^List stack, cache, ^:mutable result]
      :clj  [^:unsynchronized-mutable ^boolean success, ^ArrayDeque stack, cache
             ^:unsynchronized-mutable result]
      :cljs [^:mutable success, stack, cache, ^:mutable result])
@@ -618,7 +618,7 @@
 ;;;; # Explainer
 
 (deftype ^:private ExplanationDriver
-  #?(:cljd [^:mutable success, stack, cache, in, ^:mutable errors-max-pos, ^:mutable errors]
+  #?(:cljd [^:mutable success, ^List stack, cache, in, ^:mutable errors-max-pos, ^:mutable errors]
      :clj  [^:unsynchronized-mutable ^boolean success, ^ArrayDeque stack, cache
             in, ^:unsynchronized-mutable errors-max-pos, ^:unsynchronized-mutable errors]
      :cljs [^:mutable success, stack, cache, in, ^:mutable errors-max-pos, ^:mutable errors])
