@@ -68,12 +68,14 @@
          >> #(apply > " " %&)]
      (with-out-str
        (> "digraph {")
-       (>> "node" (props {:shape "record", :style "filled", :color "#000000"}))
-       (>> "edge" (props {:dir "back", :arrowtail "none"}))
+       ;; pair-vectors instead of map literals: cljd maps don't preserve
+       ;; insertion order, which would scramble the attribute order
+       (>> "node" (props [[:shape "record"] [:style "filled"] [:color "#000000"]]))
+       (>> "edge" (props [[:dir "back"] [:arrowtail "none"]]))
        (>>)
        (doseq [[k v] (sorted registry)]
-         (>> (wrap k) (props {:label #(label k v), :fillcolor (if (entity? k) "#e6caab" "#fff0cd")})))
+         (>> (wrap k) (props [[:label #(label k v)] [:fillcolor (if (entity? k) "#e6caab" "#fff0cd")]])))
        (>>)
        (doseq [[from tos] (sorted (-get-links registry)), to tos]
-         (>> (wrap from) "->" (wrap to) (props {:arrowtail (if (entity? to) "diamond" "odiamond")})))
+         (>> (wrap from) "->" (wrap to) (props [[:arrowtail (if (entity? to) "diamond" "odiamond")]])))
        (> "}")))))

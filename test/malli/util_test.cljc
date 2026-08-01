@@ -1,7 +1,8 @@
 (ns malli.util-test
   (:require [clojure.test :refer [are deftest is testing]]
-            #?(:bb  [cheshire.core :as json]
-               :clj [jsonista.core :as json])
+            #?@(:cljd []
+                :default [#?(:bb  [cheshire.core :as json]
+                             :clj [jsonista.core :as json])])
             [malli.core :as m]
             [malli.impl.util :as miu]
             [malli.registry :as mr]
@@ -188,8 +189,9 @@
                 [:c [:map {:closed true}
                      [:d int?]]]]]
 
-    (is (true? (#'mu/-ok-to-close-or-open? implicitly-open {})))
-    (is (true? (#'mu/-ok-to-close-or-open? closed {})))
+    ;; cljd: no runtime vars, use the fn directly
+    (is (true? (#?(:cljd mu/-ok-to-close-or-open? :default #'mu/-ok-to-close-or-open?) implicitly-open {})))
+    (is (true? (#?(:cljd mu/-ok-to-close-or-open? :default #'mu/-ok-to-close-or-open?) closed {})))
 
     (is (mu/equals closed (mu/closed-schema implicitly-open)))
     (is (mu/equals implicitly-open (mu/open-schema closed)))
@@ -202,7 +204,7 @@
                            [:b {:optional true} int?]
                            [:c [:map {:closed false}
                                 [:d int?]]]]]
-      (is (false? (#'mu/-ok-to-close-or-open? explicitly-open {})))
+      (is (false? (#?(:cljd mu/-ok-to-close-or-open? :default #'mu/-ok-to-close-or-open?) explicitly-open {})))
 
       (is (mu/equals explicitly-open (mu/closed-schema explicitly-open)))
       (is (mu/equals explicitly-open (mu/open-schema explicitly-open)))
@@ -286,7 +288,7 @@
       (are [schema key expected]
         (form= (try
                  (mu/get (m/schema schema) key)
-                 (catch #?(:clj Exception, :cljs js/Error) _ ::throws))
+                 (catch #?(:cljd dynamic :clj Exception :cljs js/Error) _ ::throws))
                expected)
 
         nil 0 ::throws
@@ -297,8 +299,10 @@
         [:re re] 0 re
         [:re re] 1 nil
 
-        [:fn 'int?] 0 int?
-        [:fn 'int?] 1 nil
+        ;; cljd: :fn of a form/symbol needs sci evaluation, unsupported
+        #?@(:cljd []
+            :default [[:fn 'int?] 0 int?
+                      [:fn 'int?] 1 nil])
 
         [:string {:min 1}] 0 nil
         [:string {:min 1}] 1 nil
@@ -335,8 +339,10 @@
 
         [:ref {:registry {::a int?, ::b string?}} ::a] 0 ::a
         [:ref {:registry {::a int?, ::b string?}} ::a] 1 nil
-        [:ref #'Var] 0 #'Var
-        [:ref #'Var] 1 nil
+        ;; cljd: no runtime vars
+        #?@(:cljd []
+            :default [[:ref #'Var] 0 #'Var
+                      [:ref #'Var] 1 nil])
 
         [:schema int?] 0 int?
         [:schema int?] 1 nil)
@@ -348,7 +354,7 @@
       (are [schema key value expected]
         (form= (try
                  (mu/assoc (m/schema schema) key value)
-                 (catch #?(:clj Exception, :cljs js/Error) _ ::throws))
+                 (catch #?(:cljd dynamic :clj Exception :cljs js/Error) _ ::throws))
                expected)
 
         nil 0 'int? ::throws
@@ -358,8 +364,10 @@
         [:re #"kukka"] 0 re [:re re]
         [:re #"kukka"] 1 re ::throws
 
-        [:fn 'string?] 0 'int? [:fn 'int?]
-        [:fn 'string?] 1 'int? ::throws
+        ;; cljd: :fn of a form/symbol needs sci evaluation, unsupported
+        #?@(:cljd []
+            :default [[:fn 'string?] 0 'int? [:fn 'int?]
+                      [:fn 'string?] 1 'int? ::throws])
 
         [:string {:min 1}] 0 'int? ::throws
 
@@ -445,10 +453,12 @@
   (is (form= (mu/get-in (m/schema [:schema {:registry {::a int?, ::b string?}} ::a]) [0]) ::a))
   (is (mu/equals (mu/get-in (m/schema [:schema {:registry {::a int?, ::b string?}} ::a]) [0 0]) int?))
 
-  (is (form= (mu/get-in (m/schema [:ref #'Var]) [0]) #'Var))
-  (is (form= (mu/get-in (m/schema [:ref #'Var]) [0 0]) :string))
-  (is (form= (mu/get-in (m/schema [:schema #'Var]) [0]) #'Var))
-  (is (form= (mu/get-in (m/schema [:schema #'Var]) [0 0]) :string)))
+  ;; cljd: no runtime vars
+  #?@(:cljd []
+      :default [(is (form= (mu/get-in (m/schema [:ref #'Var]) [0]) #'Var))
+                (is (form= (mu/get-in (m/schema [:ref #'Var]) [0 0]) :string))
+                (is (form= (mu/get-in (m/schema [:schema #'Var]) [0]) #'Var))
+                (is (form= (mu/get-in (m/schema [:schema #'Var]) [0 0]) :string))]))
 
 (deftest dissoc-test
   (let [schema [:map {:title "map"}
@@ -706,7 +716,8 @@
 
 (deftest subschemas-test
   (let [with-forms (partial map #(update % :schema m/form))
-        fn '(constantly true)]
+        ;; cljd: pass the fn itself, sci evaluation of forms is unsupported
+        fn #?(:cljd (constantly true) :default '(constantly true))]
     (testing "distinct :path"
       (is (= (->> [{:path [], :in [], :schema [:and
                                                [:map [:a int?] [:b [:set boolean?]] [:c [:vector [:and [:fn fn] [:map [:d string?]]]]]]
@@ -854,7 +865,8 @@
                   [:a [:vector [:map [:b [:maybe int?]]]]]]
                  [:map
                   [:a [:maybe [:sequential [:maybe [:map [:b [:and [:or int?]]]]]]]]]]
-                [:fn '(constantly true)]]
+                ;; cljd: pass the fn itself, sci evaluation of forms is unsupported
+                [:fn #?(:cljd (constantly true) :default '(constantly true))]]
                (m/schema)
                (mu/in->paths [:a 0 :b])))))
   (testing "orn, catn and altn don't contribute to :in"
@@ -990,7 +1002,7 @@
   (is (nil?
        (mu/keys (m/schema [:vector :int])))))
 
-#?(:clj
+#?(:cljd nil :clj
    (deftest composers
      (let [-t (constantly true)
            -f (constantly false)
@@ -1100,7 +1112,7 @@
           (-> [:vector [:orn [:me {:a 1} :int]]]
               (mu/update 0 mu/update-entry-properties :me assoc :b 1)))))
   (is (thrown-with-msg?
-       #?(:clj Exception, :cljs js/Error)
+       #?(:cljd dynamic :clj Exception :cljs js/Error)
        #":malli.util/no-entry"
        (mu/update-entry-properties
         :map
@@ -1129,11 +1141,11 @@
   (is (= :map (m/form (m/deref-all (m/schema [:merge [:merge :map]] {:registry (merge (mu/schemas) (m/default-schemas))})))))
   (is (= :map (m/form (m/deref-all (m/schema [:union [:union :map]] {:registry (merge (mu/schemas) (m/default-schemas))})))))
   (is (thrown-with-msg?
-        #?(:clj Exception, :cljs js/Error)
+        #?(:cljd dynamic :clj Exception :cljs js/Error)
         #":malli\.core/child-error"
         (m/schema :merge {:registry (merge (mu/schemas) (m/default-schemas))})))
   (is (thrown-with-msg?
-        #?(:clj Exception, :cljs js/Error)
+        #?(:cljd dynamic :clj Exception :cljs js/Error)
         #":malli\.core/child-error"
         (m/schema :union {:registry (merge (mu/schemas) (m/default-schemas))}))))
 

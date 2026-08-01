@@ -1,0 +1,25 @@
+(ns malli-cljd.profile
+  (:require [malli.core :as m]))
+
+(def ^:private MapSchema [:map [:x boolean?] [:y {:optional true} int?] [:z string?]])
+(def ^:private CatnSchema [:catn [:x int?] [:y string?] [:z boolean?]])
+
+(defn- spin [label ^double seconds f]
+  (println "profiling" label "...")
+  (let [sw (doto (Stopwatch.) .start)]
+    (loop [i 0 acc 0]
+      (if (< (.-elapsedMilliseconds sw) (* 1000.0 seconds))
+        (recur (inc i) (+ acc ^int (f)))
+        (println label "done," i "iters")))))
+
+(defn main []
+  (let [p1 (m/parse CatnSchema [1 "a" true])
+        p2 (m/parse CatnSchema [1 "a" true])]
+    (spin "tags-equals" 10.0 #(if (= p1 p2) 1 0)))
+  (let [valid? (m/validator MapSchema)
+        v {:x true, :y 1, :z "kikka"}]
+    (spin "validate-map" 10.0 #(if (valid? v) 1 0)))
+  (let [v [1 "a" true]]
+    (spin "parse-catn" 10.0 #(if (= ::m/invalid (m/parse CatnSchema v)) 0 1)))
+  (spin "create-map-schema" 10.0 #(if (m/schema MapSchema) 1 0))
+  nil)

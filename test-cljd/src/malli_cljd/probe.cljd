@@ -1,0 +1,53 @@
+(ns malli-cljd.probe
+  (:require [malli.core :as m]))
+
+(defn- bench* [label f]
+  (dotimes [_ 100000] (f))
+  (let [n 1000000
+        best (atom ##Inf)]
+    (dotimes [_ 5]
+      (let [sw (doto (Stopwatch.) .start)]
+        (loop [i 0 acc 0]
+          (if (< i n)
+            (recur (inc i) (+ acc ^int (f)))
+            acc))
+        (.stop sw)
+        (let [ns-op (/ (* 1000.0 (.-elapsedMicroseconds sw)) n)]
+          (when (< ns-op @best) (reset! best ns-op)))))
+    (println label (-> @best (* 10.0) long (/ 10.0)) "ns/op")))
+
+(def ^:private m3 {:x 1, :y "a", :z true})
+(def ^:private m3b {:x 1, :y "a", :z true})
+(def ^:private v3 [1 "a" true])
+(def ^:private t1 (m/tag :x 1))
+
+;; deftype with cached hash, same shape as malli's Tag, for comparison
+(deftype TagCached [key value ^:mutable ^int _hash]
+  cljd.core/IHash
+  (-hash [this]
+    (when (neg? _hash)
+      (set! _hash (hash ["malli.core/tag" key value])))
+    _hash)
+  cljd.core/IEquiv
+  (-equiv [this other]
+    (and (dart/is? other TagCached)
+         (let [^TagCached other other]
+           (and (= key (.-key other)) (= value (.-value other)))))))
+
+(def ^:private tc1 (TagCached. :x 1 -1))
+
+(defn main []
+  (bench* "kw-eq" #(if (= :x :y) 1 0))
+  (bench* "phm-get" #(if (get m3 :x) 1 0))
+  (bench* "kw-invoke" #(if (:x m3) 1 0))
+  (bench* "vec-nth" #(if (nth v3 0) 1 0))
+  (bench* "map-eq-3" #(if (= m3 m3b) 1 0))
+  (bench* "assoc-1" #(count (assoc {} :x 1)))
+  (bench* "assoc-3-chain" #(count (-> {} (assoc :x 1) (assoc :y "a") (assoc :z true))))
+  (bench* "transient-3" #(count (persistent! (assoc! (assoc! (assoc! (transient {}) :x 1) :y "a") :z true))))
+  (bench* "map-literal-3" #(count {:x 1, :y "a", :z true}))
+  (bench* "tag-hash-current" #(hash t1))
+  (bench* "tag-hash-cached" #(hash tc1))
+  (bench* "tag-eq" #(if (= t1 (m/tag :x 1)) 1 0))
+  (bench* "fn-alloc" #(if ((fn [a] (fn [] a)) true) 1 0))
+  nil)

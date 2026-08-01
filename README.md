@@ -4136,6 +4136,13 @@ or directly in a babashka script:
 (prn (malli/explain [:map [:a [:int]]] {:a "foo"}))
 ```
 
+## ClojureDart
+
+Malli's core namespaces also run on [ClojureDart](https://github.com/Tensegritics/ClojureDart),
+a port of Clojure that compiles to Dart — target Flutter apps or plain Dart
+CLI/server programs with the same schemas. See [ClojureDart](docs/clojure-dart.md)
+for status, setup, porting and performance notes.
+
 ## 3rd party libraries
 
 - [Aave](https://github.com/teknql/aave), a code checking tool for Clojure.

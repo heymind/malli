@@ -1,0 +1,54 @@
+(ns malli-cljd.bench
+  (:require [malli.core :as m]
+            [malli.transform :as mt]))
+
+(def ^:private MapSchema [:map [:x boolean?] [:y {:optional true} int?] [:z string?]])
+(def ^:private CatnSchema [:catn [:x int?] [:y string?] [:z boolean?]])
+(def ^:private OrnSchema [:orn [:x int?] [:y string?]])
+
+(defn- bench* [label f]
+  (dotimes [_ 50000] (f))
+  (let [n 200000
+        best (atom ##Inf)]
+    (dotimes [_ 5]
+      (let [sw (doto (Stopwatch.) .start)]
+        (loop [i 0 acc 0]
+          (if (< i n)
+            (recur (inc i) (+ acc ^int (f)))
+            acc))
+        (.stop sw)
+        (let [ns-op (/ (* 1000.0 (.-elapsedMicroseconds sw)) n)]
+          (when (< ns-op @best) (reset! best ns-op)))))
+    (println label (-> @best (* 10.0) long (/ 10.0)) "ns/op")))
+
+(defn main []
+  (bench* "create-map-schema" #(if (m/schema MapSchema) 1 0))
+
+  (let [valid? (m/validator MapSchema)
+        v {:x true, :y 1, :z "kikka"}]
+    (assert (valid? v))
+    (bench* "validate-map" #(if (valid? v) 1 0)))
+
+  (let [v [1 "a" true]]
+    (assert (not= ::m/invalid (m/parse CatnSchema v)))
+    (bench* "parse-catn" #(if (= ::m/invalid (m/parse CatnSchema v)) 0 1)))
+
+  (let [parsed (m/parse CatnSchema [1 "a" true])]
+    (assert (not= ::m/invalid parsed))
+    (bench* "unparse-catn" #(count (m/unparse CatnSchema parsed))))
+
+  (let [p1 (m/parse CatnSchema [1 "a" true])
+        p2 (m/parse CatnSchema [1 "a" true])]
+    (bench* "tags-equals" #(if (= p1 p2) 1 0)))
+
+  (let [t1 (m/parse OrnSchema 1)
+        t2 (m/parse OrnSchema 1)]
+    (bench* "orn-tags-hash" #(hash t1))
+    (bench* "orn-tags-equals" #(if (= t1 t2) 1 0)))
+
+  (let [schema [:map [:x int?] [:y inst?]]
+        v {:x "1", :y "2024-01-01T00:00:00.000Z"}]
+    (assert (= 1 (:x (m/decode schema v mt/string-transformer))))
+    (bench* "decode-string" #(if (m/decode schema v mt/string-transformer) 1 0)))
+
+  nil)
